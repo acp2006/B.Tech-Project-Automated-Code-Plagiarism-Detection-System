@@ -1,0 +1,64 @@
+version: '3.8'
+
+services:
+  # 1. The Campus Data Layer
+  postgres_db:
+    image: postgres:15-alpine
+    container_name: veritas_postgres
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: campus_secure_password
+      POSTGRES_DB: veritas_plagiarism_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  # 2. The Asynchronous Task Broker
+  redis_broker:
+    image: redis:7-alpine
+    container_name: veritas_redis
+    ports:
+      - "6379:6379"
+
+  # 3. The FastAPI Web API Gateway Server
+  api_gateway:
+    build:
+      context: .
+      dockerfile: backend.Dockerfile
+    container_name: veritas_backend_api
+    ports:
+      - "8005:8005"
+    environment:
+      - REDIS_URL=redis://redis_broker:6379/0
+      - DATABASE_URL=postgresql://admin:campus_secure_password@postgres_db:5432/veritas_plagiarism_db
+    depends_on:
+      - postgres_db
+      - redis_broker
+
+  # 4. The Heavy Machine-Learning Background Worker
+  celery_worker:
+    build:
+      context: .
+      dockerfile: backend.Dockerfile
+    container_name: veritas_celery_worker
+    command: celery -A app.workers.celery_app.celery_worker worker --loglevel=info
+    environment:
+      - REDIS_URL=redis://redis_broker:6379/0
+    depends_on:
+      - redis_broker
+      - api_gateway
+
+  # 5. The User-Friendly Admin Dashboard Frontend
+  frontend_ui:
+    build:
+      context: .
+      dockerfile: frontend.Dockerfile
+    container_name: veritas_frontend_dashboard
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api_gateway
+
+volumes:
+  postgres_data:
